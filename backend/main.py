@@ -147,6 +147,10 @@ def create_design(
             "price_inr":    item["price_inr"],
             "price_source": item.get("price_source", "mock"),
             "receipt_id":   item.get("receipt_id"),
+            "cost_usd":     item.get("cost_usd", 0.0),
+            "cached":       item.get("cached", False),
+            "store":        item.get("store"),
+            "fallback_reason": item.get("fallback_reason"),
         }
         for item in design_plan.get("items", [])
     ]
@@ -190,6 +194,11 @@ def list_receipts():
     Returns an empty list in mock/Phase-1 mode (no Telegraph calls are made).
     NEVER returns designs — that is /api/designs.
     """
+    if config.PRICING_MODE == "telegraph":
+        # Phase 2: real receipts live in services/telegraph_client's own SQLite file.
+        from services import telegraph_client
+        return telegraph_client.list_receipts()
+
     rows = db.list_telegraph_requests()
     # Strip raw_json from the response (can be large; not needed by the UI).
     return [
