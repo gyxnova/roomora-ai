@@ -18,21 +18,30 @@ const STYLES = [
   { value: "luxury",       label: "Luxury" },
 ];
 
-/** Map price_source → badge label + CSS class */
+const SOURCE_BADGES = {
+  mock: { label: "MOCK", cls: "badge-mock" },
+  estimate_live_fx: { label: "EST · LIVE FX RATE", cls: "badge-live" },
+  estimate_fallback: { label: "ESTIMATE", cls: "badge-amber" },
+  telegraph_live: { label: "LIVE", cls: "badge-live" },
+};
+
 function sourceBadge(item) {
-  const src = (item.price_source || "").toLowerCase();
-  if (src === "telegraph") {
-    return { label: "Live via Telegraph", cls: "badge-live" };
+  const src = item.price_source;
+  if (Object.prototype.hasOwnProperty.call(SOURCE_BADGES, src)) {
+    return {
+      ...SOURCE_BADGES[src],
+      title: src === "estimate_fallback" ? item.fallback_reason : undefined,
+    };
   }
-  if (src === "catalog" || src === "estimate") {
-    return { label: "Estimate", cls: "badge-estimate" };
-  }
-  return { label: "MOCK", cls: "badge-mock" };
+  return {
+    label: typeof src === "string" && src ? src : "unknown",
+    cls: "badge-mock",
+  };
 }
 
 function SourceBadge({ item }) {
-  const { label, cls } = sourceBadge(item);
-  return <span className={`badge ${cls}`}>{label}</span>;
+  const { label, cls, title } = sourceBadge(item);
+  return <span className={`badge ${cls}`} title={title}>{label}</span>;
 }
 
 /** Format an integer as "₹1,23,456" (Indian locale) */
@@ -316,6 +325,8 @@ export default function App() {
                   <th>Status</th>
                   <th>Cost (USD)</th>
                   <th>Time</th>
+                  <th>Intent</th>
+                  <th>Receipt hash</th>
                 </tr>
               </thead>
               <tbody>
@@ -330,6 +341,12 @@ export default function App() {
                     </td>
                     <td>{r.cost_usd != null ? `$${r.cost_usd.toFixed(4)}` : "—"}</td>
                     <td className="text-muted">{r.created_at?.slice(0, 16) ?? "—"}</td>
+                    <td>{r.intent || "—"}</td>
+                    <td>
+                      {r.receipt_hash
+                        ? <span title={r.receipt_hash}>{r.receipt_hash.slice(0, 10)}…</span>
+                        : "—"}
+                    </td>
                   </tr>
                 ))}
               </tbody>

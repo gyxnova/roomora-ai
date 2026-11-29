@@ -307,6 +307,11 @@ img.preview.show {
   color: #1248a0;
 }
 
+.badge-amber {
+  background: #fff2cc;
+  color: #8a5a00;
+}
+
 .badge-mock {
   background: #f0ede9;
   color: #666;
