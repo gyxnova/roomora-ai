@@ -1,39 +1,33 @@
 """Pricing service for Roomora AI.
 
-PRICING_MODE=mock (default):
-    Returns catalog estimates with price_source="mock" and zero cost_usd.
-    No network, no key needed.
+PRICING_MODE=mock (default)
+    Catalog estimates, price_source="mock", no network, no key needed.
 
-PRICING_MODE=telegraph (Phase 2):
-    price_item(item_id, live=True) buys a live price through Telegraph
-    (services/telegraph_client.py), saves a receipt, and returns it.
-    If the purchase fails for any reason, the catalog estimate is returned
-    with price_source="estimate_fallback" and a fallback_reason. An estimate
-    is NEVER labelled as a live price.
-    price_item(item_id) with live=False (the default) never spends money.
+PRICING_MODE=telegraph
+    What Telegraph miners could really serve in our live tests (2026-11-29):
+      - live USD->INR exchange rate   (CURRENCY_EXCHANGE_CONVERT)  works
+      - live temperature for a city   (WEATHER_CHECK_TEMPERATURE)  works
+      - live retail shelf prices      (LIVE_SHELF_PRICE_GENERAL)   returned no data
+    So furniture prices are catalog ESTIMATES (a USD reference price per item)
+    re-priced at the live USD/INR rate bought through Telegraph. They are labelled
+    price_source="estimate_live_fx". They are never labelled as live shelf prices.
+    If the rate purchase fails, items keep their catalog INR price and are labelled
+    price_source="estimate_fallback" with a fallback_reason.
 
-Shape of every returned price dict (section 7 rule 6):
-    {
-        "id":           str,
-        "name":         str,
-        "price_inr":    int,
-        "price_source": "mock" | "telegraph_live" | "estimate_fallback",
-        "receipt_id":   int | None,
-        "cost_usd":     float,
-        "cached":       bool,
-        # telegraph mode only:
-        "fallback_reason": str,                    (estimate_fallback)
-        "store": str | None, "search_term": str,   (telegraph_live)
-    }
+Shape of every returned price dict:
+    id, name, price_inr (int), price_source, receipt_id, cost_usd, cached
+    plus, for estimate_live_fx: usd_price, fx_rate, fx_receipt_hash
+    plus, for estimate_fallback: fallback_reason
 
-Note on what "live" means: catalog names such as "Luna 3-Seater Sofa" are
-invented, so we ask Telegraph for the price of the ITEM TYPE using the
-catalog's optional "search_term" (for example "3-seater fabric sofa"), and
-fall back to the name when there is no search_term. A live price is a market
-reference for that type of item, not the price of one exact product.
+cost_usd on an item is 0.0 on purpose: the single rate purchase is shared by all
+items, so its cost and receipt are reported once, in plan["telegraph"].
 """
 from config import PRICING_MODE
 from data.catalog import find_item
+
+# Catalog INR prices were written at roughly this rate. It is used only to derive a
+# USD reference price for items that have no explicit "usd_price" field.
+CATALOG_REFERENCE_USD_INR = 83.0
 
 
 def _mock_dict(item: dict) -> dict:
@@ -48,26 +42,41 @@ def _mock_dict(item: dict) -> dict:
     }
 
 
-def _estimate_dict(item: dict, reason: str, receipt_id=None, cost_usd=None) -> dict:
-    """Catalog estimate that is honestly labelled as a fallback."""
+def _estimate_dict(item: dict, reason: str, receipt_id=None) -> dict:
+    """Catalog estimate honestly labelled as a fallback."""
     return {
         "id":              item["id"],
         "name":            item["name"],
         "price_inr":       item["price_inr"],
         "price_source":    "estimate_fallback",
         "receipt_id":      receipt_id,
-        "cost_usd":        float(cost_usd or 0.0),
+        "cost_usd":        0.0,
         "cached":          False,
         "fallback_reason": reason,
     }
 
 
-def price_item(item_id: str, live: bool = False) -> dict | None:
+def usd_reference(item: dict) -> float:
+    """USD reference price of a catalog item (explicit usd_price, else derived)."""
+    explicit = item.get("usd_price")
+    if explicit:
+        return float(explicit)
+    return item["price_inr"] / CATALOG_REFERENCE_USD_INR
+
+
+def get_fx() -> dict:
+    """Buy (or reuse a cached) live USD->INR rate through Telegraph. Never raises."""
+    from services import telegraph_client  # lazy: mock mode works without it
+    return telegraph_client.get_usd_inr_rate()
+
+
+def price_item(item_id: str, live: bool = False, fx: dict | None = None) -> dict | None:
     """Return enriched pricing for one catalog item, or None if not found.
 
     Mock mode      - catalog estimate labelled "mock".
-    Telegraph mode - live=False: estimate, no spend.
-                     live=True : one Telegraph purchase (or a 24 h cache hit).
+    Telegraph mode - live=False: catalog estimate, no spend.
+                     live=True : re-priced at the live USD/INR rate. Pass fx (the
+                                 dict from get_fx) to reuse one purchase for many items.
     """
     item = find_item(item_id)
     if not item:
@@ -77,27 +86,27 @@ def price_item(item_id: str, live: bool = False) -> dict | None:
         return _mock_dict(item)
 
     if not live:
-        return _estimate_dict(item, "not priced live (live lookups are limited per design)")
+        return _estimate_dict(item, "not re-priced at the live rate")
 
-    # Imported here so mock mode works even without this file present.
-    from services import telegraph_client
+    fx = fx if fx is not None else get_fx()
+    if not fx.get("ok"):
+        return _estimate_dict(item, fx.get("fallback_reason") or "live rate unavailable",
+                              fx.get("receipt_id"))
 
-    query = item.get("search_term") or item["name"]
-    result = telegraph_client.get_live_price(query)
-    if result["ok"]:
-        return {
-            "id":           item["id"],
-            "name":         item["name"],
-            "price_inr":    int(round(result["price_inr"])),
-            "price_source": "telegraph_live",
-            "receipt_id":   result["receipt_id"],
-            "cost_usd":     float(result["cost_usd"] or 0.0),
-            "cached":       bool(result["cached"]),
-            "store":        result.get("store"),
-            "search_term":  query,
-        }
-    return _estimate_dict(item, result["fallback_reason"],
-                          result.get("receipt_id"), result.get("cost_usd"))
+    usd = usd_reference(item)
+    rate = float(fx["value"])
+    return {
+        "id":              item["id"],
+        "name":            item["name"],
+        "price_inr":       int(round(usd * rate)),
+        "price_source":    "estimate_live_fx",
+        "receipt_id":      fx.get("receipt_id"),
+        "cost_usd":        0.0,
+        "cached":          bool(fx.get("cached")),
+        "usd_price":       round(usd, 2),
+        "fx_rate":         round(rate, 4),
+        "fx_receipt_hash": fx.get("receipt_hash"),
+    }
 
 
 def price_items(item_ids: list[str]) -> list[dict]:
