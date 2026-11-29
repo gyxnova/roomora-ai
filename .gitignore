@@ -46,3 +46,10 @@ Thumbs.db
 CLAUDE.md
 PROJECT_BRIEF.md
 ROADMAP.md
+
+backend/roomora.db
+backend/data/telegraph_receipts.db
+backend/uploads/
+.env
+pip-*/
+pytest-cache-files-*/
