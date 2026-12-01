@@ -33,18 +33,20 @@ $env:TELEGRAPH_API_KEY = "your key"
 cd backend
 py scripts\telegraph_smoke_test.py
 ```
+## Screenshots
 
+**Plan re-priced at the live rate (receipt 9):**
 
 ## Screenshots
 
 **Plan re-priced at the live rate (receipt 9):**
 
-![Furniture plan with live FX rate badges](screenshots/plan-live-fx.png)
+![Furniture plan with live FX rate badges](docs/screenshots/plan-live-fx.png.png)
 
 **Receipts table in the app:**
 
-![Telegraph receipts table](screenshots/receipts-table.png)
+![Telegraph receipts table](docs/screenshots/receipts-table.png.png)
 
 **Anjoman dashboard (jobs and balance):**
 
-![Anjoman dashboard](screenshots/anjoman-dashboard.png)
+![Anjoman dashboard](docs/screenshots/anjoman-dashboard.png.png)
