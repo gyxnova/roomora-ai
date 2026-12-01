@@ -36,12 +36,12 @@ py scripts\telegraph_smoke_test.py
 
 **Plan re-priced at the live rate (receipt 9):**
 
-![Furniture plan with live FX rate badges](screenshots/plan-live-fx.png)
+![Furniture plan with live FX rate badges]("C:\Users\gshar\roomora-ai\docs\screenshots\plan-live-fx.png.png")
 
 **Receipts table in the app:**
 
-![Telegraph receipts table](screenshots/receipts-table.png)
+![Telegraph receipts table]("C:\Users\gshar\roomora-ai\docs\screenshots\receipts-table.png")
 
 **Anjoman dashboard (jobs and balance):**
 
-![Anjoman dashboard](screenshots/anjoman-dashboard.png)
+![Anjoman dashboard]("C:\Users\gshar\roomora-ai\docs\screenshots\anjoman-dashboard.png.png")
