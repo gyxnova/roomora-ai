@@ -13,10 +13,13 @@ PRICING_MODE controls the pricing service:
     "telegraph"  — Phase 2; makes real Telegraph purchases on Sepolia testnet.
 """
 import os
+from pathlib import Path
+
 from dotenv import load_dotenv
 
-# Load variables from .env into os.environ (safe no-op if file is absent).
-load_dotenv()
+# Load backend/.env unless tests explicitly disable dotenv loading.
+if os.getenv("ROOMORA_SKIP_DOTENV") != "1":
+    load_dotenv(dotenv_path=Path(__file__).resolve().parent / ".env", override=True)
 
 # ---------------------------------------------------------------------------
 # App

@@ -60,12 +60,34 @@ export default function App() {
   const [loading, setLoading]     = useState(false);
   const [error, setError]         = useState("");
   const [design, setDesign]       = useState(null);
+  const [imageLoading, setImageLoading] = useState(false);
+  const [imageResponse, setImageResponse] = useState(null);
+  const [imageError, setImageError] = useState("");
+  const [health, setHealth] = useState(null);
 
   // --- receipts panel ---
   const [receipts, setReceipts]           = useState([]);
   const [receiptsLoading, setReceiptsLoading] = useState(false);
   const [receiptsError, setReceiptsError]   = useState("");
   const [showReceipts, setShowReceipts]     = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${API}/api/health`)
+      .then((resp) => {
+        if (!resp.ok) throw new Error(`Server error ${resp.status}`);
+        return resp.json();
+      })
+      .then((data) => {
+        if (active) setHealth(data);
+      })
+      .catch(() => {
+        if (active) setHealth(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // -----------------------------------------------------------------------
   // Handlers
@@ -76,6 +98,8 @@ export default function App() {
     setPhoto(file || null);
     setError("");
     setDesign(null);
+    setImageResponse(null);
+    setImageError("");
     setPhotoUrl(file ? URL.createObjectURL(file) : "");
   };
 
@@ -83,6 +107,8 @@ export default function App() {
     e.preventDefault();
     setError("");
     setDesign(null);
+    setImageResponse(null);
+    setImageError("");
 
     if (!photo) {
       setError("Please choose a room photo.");
@@ -111,6 +137,32 @@ export default function App() {
       setError(err.message || "Failed to reach the backend.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleGenerateImage = async () => {
+    setImageLoading(true);
+    setImageResponse(null);
+    setImageError("");
+    try {
+      const resp = await fetch(`${API}/api/image`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          photo_filename: design.photo_filename,
+          style: design.style,
+          items: design.design_plan.items.map((item) => item.name),
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        throw new Error(data?.detail || `Server error ${resp.status}`);
+      }
+      setImageResponse(data);
+    } catch (err) {
+      setImageError(err.message || "Failed to reach the backend.");
+    } finally {
+      setImageLoading(false);
     }
   };
 
@@ -152,6 +204,12 @@ export default function App() {
       {/* ---------------------------------------------------------------- */}
       <header>
         <h1>Roomora AI 🛋️</h1>
+        {health && (
+          <p className="note">
+            Pricing: {health.pricing_mode} · Image: {health.image_mode} · Vision: {health.vision_mode}
+          </p>
+        )}
+        {health === false && <p className="note">Backend not reachable</p>}
         <p className="subtitle">
           Upload a room photo, set your budget, pick a style — get an AI-curated
           furniture plan with live Telegraph prices.
@@ -296,6 +354,51 @@ export default function App() {
             )}
 
             {plan.notes && <p className="note">{plan.notes}</p>}
+          </div>
+
+          {/* Redesigned room */}
+          <div className="card">
+            <h3>Redesigned room</h3>
+            <button
+              type="button"
+              className="primary"
+              onClick={handleGenerateImage}
+              disabled={imageLoading}
+            >
+              Generate redesigned room image
+            </button>
+
+            {imageLoading && (
+              <p className="loading">Generating… this can take up to 2 minutes</p>
+            )}
+            {imageError && <div className="error">⚠️ {imageError}</div>}
+            {imageResponse && !imageResponse.ok && (
+              <div className="alt-note">{imageResponse.fallback_reason}</div>
+            )}
+            {imageResponse?.ok && (
+              <>
+                <div className="redesign-images">
+                  <div>
+                    <h4>Original</h4>
+                    <img
+                      src={`${API}/uploads/${design.photo_filename}`}
+                      alt="Original room"
+                    />
+                  </div>
+                  <div>
+                    <h4>AI redesign</h4>
+                    <img
+                      src={`${API}${imageResponse.image_url}`}
+                      alt="AI redesigned room"
+                    />
+                  </div>
+                </div>
+                {imageResponse.image_source === "mock" && (
+                  <p className="note">Mock mode: showing the original photo</p>
+                )}
+                <p className="note">AI-generated concept, not an exact render.</p>
+              </>
+            )}
           </div>
         </>
       )}

@@ -160,6 +160,24 @@ img.preview.show {
   display: block;
 }
 
+.redesign-images {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.redesign-images h4 {
+  margin: 0 0 8px;
+}
+
+.redesign-images img {
+  display: block;
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid #ddd;
+}
+
 /* ---- Feedback states ---- */
 
 .loading {

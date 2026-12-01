@@ -35,6 +35,7 @@ def test_health_returns_ok():
     # Health now exposes separate vision_mode and pricing_mode (section 10).
     assert body["vision_mode"]  == "mock"
     assert body["pricing_mode"] == "mock"
+    assert body["image_mode"]   == "mock"
 
 
 # ---------------------------------------------------------------------------

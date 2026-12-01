@@ -1,187 +1,134 @@
-﻿# Roomora AI 🛋️
+# Roomora AI
 
-AI interior designer — upload a room photo, set a budget (INR), pick a style,
-get an AI-curated furniture plan with live Telegraph prices.
+**Upload a room photo, set a budget in INR and pick a style. Roomora returns a budget-aware furniture plan, and it makes real autonomous purchases on Telegraph (Sepolia testnet) to price that plan.**
 
-**Hackathon:** Telegraph Season II · Apps & Agents · Mission 15 · Deadline Dec 1 2026 23:59 UTC  
-**Stack:** FastAPI · React + Vite · SQLite  
-**Status:** Phase 1 complete — full skeleton, mock services, all tests passing.
+Built for the Telegraph Protocol Season II hackathon, Apps & Agents track, Mission 15 (Consumer Automation). I am a hackathon participant, and the prize pool is the motivation.
 
----
+> **Honesty box.** What is real and what is not:
+> - **Real:** the app autonomously buys a live USD→INR exchange rate and a live city temperature from Telegraph miners, with miner receipts (see [docs/TELEGRAPH_EVIDENCE.md](docs/TELEGRAPH_EVIDENCE.md)). The furniture plan is re-priced with that live rate.
+> - **Not real:** furniture prices are catalog **estimates** (a USD reference price per item). We tried `LIVE_SHELF_PRICE_GENERAL` and the miners returned no data, even for Telegraph's own doc example, so we do not claim live shelf prices. Every price carries a label saying where it came from.
+> - **Mock by default:** room-photo analysis is a mock (`VISION_MODE=mock`), and the redesigned-room image panel shows the original photo in mock mode (`IMAGE_MODE=mock`). Real image models on OpenRouter are paid, and real vision is not built yet.
+
+## What it does
+
+1. You upload a room photo, enter a budget (₹5,000 to ₹50,00,000) and pick one of five styles (minimalist, modern, japanese, scandinavian, luxury).
+2. The designer picks catalog items for that style that fit the budget.
+3. In telegraph mode, Roomora **buys one live USD→INR rate** from Telegraph and re-prices every item with it. If the new total is over budget, the cheapest items are dropped until it fits.
+4. It also **buys the current temperature** for your city and adds a climate-aware fabric tip.
+5. Every purchase is saved as a receipt (status, cost, intent, miner receipt hash) and shown in the Receipts table.
+
+## Price labels
+
+| Label in the UI | Meaning |
+|---|---|
+| `MOCK` | Placeholder catalog value (mock mode, no key needed) |
+| `EST · LIVE FX RATE` | Catalog estimate re-priced at the live USD/INR rate bought through Telegraph |
+| `ESTIMATE` | Catalog estimate because the live purchase failed (the reason is in the tooltip) |
+| `LIVE` | Reserved for a real live shelf price. Not used today, because miners did not return any |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U[Browser: React + Vite] -->|photo, budget, style| API[FastAPI backend]
+    API --> V[vision service<br/>mock]
+    API --> D[designer service]
+    D --> C[(catalog)]
+    D --> P[pricing service]
+    P -->|buy rate| TC[telegraph_client]
+    D -->|buy temperature| TC
+    TC -->|POST /agent/chat, escrow-funded key| TG[Telegraph / Anjoman<br/>Sepolia testnet miners]
+    TC --> R[(receipts SQLite)]
+    API --> DB[(designs SQLite)]
+    API -->|/api/receipts| U
+    API -->|/api/image| IG[imagegen<br/>mock or OpenRouter]
+```
+
+### Data flow of one design (telegraph mode)
+
+1. `POST /api/design` validates the photo (jpg, png or webp, under 8 MB), budget and style.
+2. The designer greedily picks items within the budget using catalog estimates.
+3. `pricing.get_fx()` asks `telegraph_client.get_usd_inr_rate()`. That function checks the 24-hour cache and the session spend cap, then sends one paid question to Telegraph.
+4. A purchase counts as genuine only if Telegraph answers `complete` **and** the answer names a miner source with a `receiptHash`. Anything else is a labelled fallback.
+5. Items are re-priced at that rate. A temperature purchase (3-hour cache) adds the fabric tip.
+6. The plan, the prices and the receipt ids are returned and stored.
+
+## Failure handling (tested)
+
+- No key, a timeout, a 504, a `partial` or `failed` job, an answer without a receipt hash, an unreadable answer, or a reached spend cap all return a **labelled fallback**. The estimate is never presented as a live price, and the design still completes.
+- Every attempt, successful or not, is saved as a receipt row. The API key is never stored or logged.
+- A session spend cap (default $0.50) and per-purchase caching keep the testnet balance safe.
+
+## Run it (Windows PowerShell)
+
+Mock mode needs no keys:
+
+```powershell
+cd backend
+py -m pip install -r requirements.txt
+py -m uvicorn main:app --reload
+```
+In a second terminal:
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+Open http://localhost:5173.
+
+Real Telegraph purchases (testnet), in the backend terminal before starting the server:
+
+```powershell
+$env:PRICING_MODE = "telegraph"
+$env:TELEGRAPH_API_KEY = "your key"
+$env:ROOMORA_CITY = "Mumbai"          # optional
+py scripts\telegraph_smoke_test.py    # makes the two real purchases once (about 2 cents)
+py -m uvicorn main:app --reload
+```
+
+Optional real room images (needs paid OpenRouter credits):
+
+```powershell
+$env:IMAGE_MODE = "openrouter"
+$env:OPENROUTER_API_KEY = "your key"
+$env:IMAGE_MODEL = "google/gemini-2.5-flash-image"
+```
+
+Tests (no network, no keys, no money):
+
+```powershell
+cd backend
+py -m pytest
+```
+
+## Settings
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PRICING_MODE` | `mock` | `mock` or `telegraph` |
+| `VISION_MODE` | `mock` | Only `mock` is implemented |
+| `IMAGE_MODE` | `mock` | `mock` or `openrouter` |
+| `TELEGRAPH_API_KEY` | none | Escrow-funded key for the testnet |
+| `TELEGRAPH_SESSION_CAP_USD` | `0.50` | Total spend allowed across receipts |
+| `TELEGRAPH_TIMEOUT_S` | `120` | Wait for a purchase |
+| `ROOMORA_CITY` | `Mumbai` | City for the temperature purchase |
+| `IMAGE_DAILY_CAP` | `20` | Real image generations per day |
 
 ## Project layout
 
 ```
-roomora-ai/
-├── backend/
-│   ├── config.py            # all settings (reads .env, mock mode by default)
-│   ├── db.py                # SQLite setup — designs table
-│   ├── main.py              # FastAPI app + API routes
-│   ├── requirements.txt     # Python dependencies
-│   ├── data/
-│   │   └── catalog.py       # mock furniture catalog (INR prices)
-│   ├── services/
-│   │   ├── vision.py        # room analysis (mock → real OpenRouter in Phase 2)
-│   │   ├── designer.py      # design plan builder
-│   │   └── pricing.py       # pricing (mock → real Telegraph in Phase 2)
-│   └── tests/
-│       ├── test_routes.py   # route tests via FastAPI TestClient
-│       ├── test_designer.py # unit tests for the designer service
-│       └── test_pricing.py  # unit tests for the pricing service
-├── frontend/
-│   ├── src/
-│   │   ├── App.jsx          # single-page design UI
-│   │   └── index.css        # styles
-│   ├── package.json
-│   └── vite.config.js
-├── .env.example             # copy to .env and fill in keys — never commit .env
-├── .gitignore
-├── ROADMAP.md
-└── README.md                ← you are here
+backend/   FastAPI app, services (designer, pricing, telegraph_client, vision, imagegen), tests, scripts
+frontend/  React + Vite UI: upload form, furniture plan, redesigned-room panel, receipts table
+docs/      Telegraph evidence, demo script, commercial summary
 ```
 
----
+## Known limitations
 
-## Backend — PowerShell setup (Windows)
+- Furniture prices are estimates, not live shelf prices (see the honesty box).
+- The room analysis is a mock, so the plan does not depend on what is actually in your photo yet.
+- The redesigned-room image is a placeholder unless you provide a paid image model. Any generated image is an "AI-generated concept, not an exact render".
+- Testnet only. No real money moves.
 
-### 1 · Create a virtual environment (from `roomora-ai/`)
+## Roadmap
 
-```powershell
-py -m venv .venv
-.venv\Scripts\Activate.ps1
-```
-
-> If you get a script-execution error, run this **once** as Administrator:
-> ```powershell
-> Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
-> ```
-
-### 2 · Install dependencies
-
-```powershell
-pip install -r backend\requirements.txt
-```
-
-### 3 · Create your `.env` file
-
-```powershell
-Copy-Item .env.example backend\.env
-```
-
-Open `backend\.env` and fill in your Telegraph and OpenRouter keys.  
-In Phase 1 (mock mode) the keys are not used — you can leave them as-is.
-
-### 4 · Start the backend server
-
-**The server must be started from the `backend/` directory** so that
-`main.py` can import its sibling modules (`config`, `db`, `services`, etc.)
-directly without a package prefix.
-
-```powershell
-cd backend
-uvicorn main:app --reload
-```
-
-- API root: <http://127.0.0.1:8000/api/health>
-- Interactive docs: <http://127.0.0.1:8000/docs>
-- Stop with **Ctrl+C**, then `cd ..` to return to the project root.
-
-### 5 · Run the tests (no server needed)
-
-```powershell
-cd backend
-pytest tests\ -v
-```
-
----
-
-## Frontend — PowerShell setup (Windows)
-
-Open a **second** PowerShell window for the frontend.
-
-### 1 · Go to the frontend folder
-
-```powershell
-cd frontend
-```
-
-### 2 · Install dependencies
-
-```powershell
-npm install
-```
-
-### 3 · Start the Vite dev server
-
-```powershell
-npm run dev
-```
-
-App available at <http://localhost:5173> (Vite prints the exact URL).  
-Stop with **Ctrl+C**.
-
-> The backend must be running on port 8000 for API calls to work.  
-> The app reads `VITE_API_URL` from `frontend/.env` (defaults to `http://localhost:8000`).
-
----
-
-## API routes
-
-| Method | Path | Description |
-|--------|------|-------------|
-| `GET` | `/api/health` | Health check — returns `{status, app, vision_mode, pricing_mode}` |
-| `GET` | `/api/catalog` | List furniture items with INR prices |
-| `POST` | `/api/design` | Upload photo + budget + style → design plan |
-| `GET` | `/api/designs` | List all past design requests (newest first) |
-| `GET` | `/api/receipts` | List Telegraph purchase receipts from `telegraph_requests` (empty in mock mode) |
-
-### POST `/api/design` — form fields
-
-| Field | Type | Validation |
-|-------|------|-----------|
-| `photo` | file | jpg / png / webp, max 8 MB |
-| `budget_inr` | int | 5,000 – 50,00,000 |
-| `style` | str | `minimalist` · `modern` · `japanese` · `scandinavian` · `luxury` |
-
----
-
-## Environment variables (section 6)
-
-See [`.env.example`](.env.example) for the full list with comments.
-
-| Variable | Default | Purpose |
-|----------|---------|---------| 
-| `VISION_MODE` | `mock` | `mock` = Phase 1 placeholder analysis, `openrouter` = Phase 3 real vision |
-| `PRICING_MODE` | `mock` | `mock` = catalog estimates, `telegraph` = Phase 2 live purchases |
-| `TELEGRAPH_API_KEY` | _(empty)_ | Telegraph API key — backend only, never expose |
-| `TELEGRAPH_MAX_SPEND_USD_PER_CALL` | `0.05` | Max USD per individual Telegraph call |
-| `TELEGRAPH_SESSION_CAP_USD` | `0.50` | Total session spend cap across all calls |
-| `OPENROUTER_API_KEY` | _(empty)_ | OpenRouter key for vision model (Phase 3) |
-| `MAX_UPLOAD_MB` | `8` | Maximum photo upload size |
-
----
-
-## Rules
-
-- Keep code simple and commented.
-- Never commit keys — use `.env` (listed in `.gitignore`).
-- The Telegraph key **must stay on the backend only** — never send it to the frontend.
-- Telegraph endpoint: `POST https://backend.telegraphprotocol.com/agent/chat`, Bearer auth, always set `maxSpendUsd`. Network: Sepolia testnet.
-- `Mock` = placeholder · `Real` = verified working.
-
----
-
-## Phase 2 (not yet done)
-
-- Real room analysis via OpenRouter vision model.
-- Real Telegraph purchase — receipt ID + USD cost saved per item.
-- Budget-aware plan using live prices.
-- Redesigned room image generation.
-
----
-
-## Suggested commit message
-
-```
-feat: Phase 1 complete — API, mock services, React UI, 35 tests passing
-```
+Real photo analysis with a vision model, chat edits ("make it cheaper", "remove the rug"), and live shelf prices once Telegraph retail miners return data.

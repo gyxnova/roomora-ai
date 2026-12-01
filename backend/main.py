@@ -27,7 +27,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 import config
 import db
-from services import designer, vision
+from services import designer, vision, imagegen
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -63,6 +65,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+os.makedirs(config.UPLOAD_DIR, exist_ok=True)
+app.mount("/uploads", StaticFiles(directory=config.UPLOAD_DIR), name="uploads")
 
 
 # ---------------------------------------------------------------------------
@@ -77,6 +81,7 @@ def health():
         "app":          config.APP_NAME,
         "vision_mode":  config.VISION_MODE,
         "pricing_mode": config.PRICING_MODE,
+        "image_mode":   os.getenv("IMAGE_MODE", "mock"),
     }
 
 
@@ -213,3 +218,23 @@ def list_receipts():
         }
         for r in rows
     ]
+
+class ImageRequest(BaseModel):
+    photo_filename: str
+    style: str
+    items: list[str] = []
+
+
+@app.post("/api/image")
+def create_room_image(req: ImageRequest):
+    """Make an AI concept image of the redesigned room (mock mode returns the original)."""
+    style = req.style.strip().lower()
+    if style not in VALID_STYLES:
+        raise HTTPException(status_code=422,
+                            detail=f"style must be one of: {', '.join(sorted(VALID_STYLES))}.")
+    result = imagegen.generate_room_image(config.UPLOAD_DIR, req.photo_filename, style, req.items[:12])
+    if result["fallback_reason"] == "photo not found":
+        raise HTTPException(status_code=404, detail="photo not found")
+    if result.get("filename"):
+        result["image_url"] = f"/uploads/{result['filename']}"
+    return result
